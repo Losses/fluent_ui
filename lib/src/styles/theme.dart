@@ -199,6 +199,15 @@ class FluentThemeData with Diagnosticable {
   final Duration slowAnimationDuration;
   final Curve animationCurve;
 
+  /// Whether to animate the text cursor opacity with high fidelity.
+  ///
+  /// When true, the cursor opacity smoothly animates, but its animation asks
+  /// for a frame at every vsync while a text box has focus. When false, the
+  /// cursor blinks on a timer. Defaults to true.
+  ///
+  /// See also: [EditableText.cursorOpacityAnimates]
+  final bool cursorOpacityAnimates;
+
   final Brightness brightness;
   final VisualDensity visualDensity;
 
@@ -243,6 +252,7 @@ class FluentThemeData with Diagnosticable {
     Duration? mediumAnimationDuration,
     Duration? slowAnimationDuration,
     Curve? animationCurve,
+    bool? cursorOpacityAnimates,
     BottomNavigationThemeData? bottomNavigationTheme,
     ButtonThemeData? buttonTheme,
     CheckboxThemeData? checkboxTheme,
@@ -274,6 +284,7 @@ class FluentThemeData with Diagnosticable {
         ? const ResourceDictionary.light()
         : const ResourceDictionary.dark();
     animationCurve ??= standardCurve;
+    cursorOpacityAnimates ??= true;
     accentColor ??= Colors.blue;
     activeColor ??= Colors.white;
     inactiveColor ??= isLight ? Colors.black : Colors.white;
@@ -325,6 +336,7 @@ class FluentThemeData with Diagnosticable {
       mediumAnimationDuration: mediumAnimationDuration,
       slowAnimationDuration: slowAnimationDuration,
       animationCurve: animationCurve,
+      cursorOpacityAnimates: cursorOpacityAnimates,
       accentColor: accentColor,
       activeColor: activeColor,
       inactiveColor: inactiveColor,
@@ -369,6 +381,7 @@ class FluentThemeData with Diagnosticable {
     required this.mediumAnimationDuration,
     required this.slowAnimationDuration,
     required this.animationCurve,
+    required this.cursorOpacityAnimates,
     required this.brightness,
     required this.visualDensity,
     required this.scaffoldBackgroundColor,
@@ -432,6 +445,8 @@ class FluentThemeData with Diagnosticable {
       slowAnimationDuration:
           lerpDuration(a.slowAnimationDuration, b.slowAnimationDuration, t),
       animationCurve: t < 0.5 ? a.animationCurve : b.animationCurve,
+      cursorOpacityAnimates:
+          t < 0.5 ? a.cursorOpacityAnimates : b.cursorOpacityAnimates,
       buttonTheme: ButtonThemeData.lerp(a.buttonTheme, b.buttonTheme, t),
       checkboxTheme:
           CheckboxThemeData.lerp(a.checkboxTheme, b.checkboxTheme, t),
@@ -499,6 +514,7 @@ class FluentThemeData with Diagnosticable {
     Duration? mediumAnimationDuration,
     Duration? slowAnimationDuration,
     Curve? animationCurve,
+    bool? cursorOpacityAnimates,
     ButtonThemeData? buttonTheme,
     BottomNavigationThemeData? bottomNavigationTheme,
     CheckboxThemeData? checkboxTheme,
@@ -546,6 +562,8 @@ class FluentThemeData with Diagnosticable {
       slowAnimationDuration:
           slowAnimationDuration ?? this.slowAnimationDuration,
       animationCurve: animationCurve ?? this.animationCurve,
+      cursorOpacityAnimates:
+          cursorOpacityAnimates ?? this.cursorOpacityAnimates,
       buttonTheme: this.buttonTheme.merge(buttonTheme),
       bottomNavigationTheme:
           this.bottomNavigationTheme.merge(bottomNavigationTheme),
@@ -590,6 +608,8 @@ class FluentThemeData with Diagnosticable {
           'fastAnimationDuration', fastAnimationDuration))
       ..add(DiagnosticsProperty<Duration>(
           'fasterAnimationDuration', fasterAnimationDuration))
-      ..add(DiagnosticsProperty<Curve>('animationCurve', animationCurve));
+      ..add(DiagnosticsProperty<Curve>('animationCurve', animationCurve))
+      ..add(FlagProperty('cursorOpacityAnimates',
+          value: cursorOpacityAnimates, ifFalse: 'cursor blinks'));
   }
 }
