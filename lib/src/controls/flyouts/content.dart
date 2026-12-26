@@ -185,11 +185,9 @@ class FlyoutListTile extends StatelessWidget {
               ),
               borderRadius: radius,
             ),
-            padding: const EdgeInsetsDirectional.only(
-              top: 4.0,
-              bottom: 4.0,
-              start: 10.0,
-              end: 8.0,
+            padding: const EdgeInsetsDirectional.symmetric(
+              vertical: 4.0,
+              horizontal: 10.0,
             ),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               if (icon != null)

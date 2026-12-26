@@ -13,6 +13,11 @@ import 'package:flutter/foundation.dart';
 ///
 ///  * [FlyoutController], which displays a flyout to the given target
 ///  * <https://learn.microsoft.com/en-us/windows/apps/design/controls/menus>
+typedef MenuFlyoutContentBuilder = Widget Function(
+  BuildContext context,
+  Widget child,
+);
+
 class MenuFlyout extends StatefulWidget {
   /// Creates a menu flyout.
   const MenuFlyout({
@@ -23,7 +28,8 @@ class MenuFlyout extends StatefulWidget {
     this.shadowColor = Colors.black,
     this.elevation = 8.0,
     this.constraints,
-    this.padding = const EdgeInsetsDirectional.only(top: 8.0),
+    this.padding = defaultPadding,
+    this.contentBuilder,
   });
 
   /// {@template fluent_ui.flyouts.menu.items}
@@ -58,6 +64,14 @@ class MenuFlyout extends StatefulWidget {
   /// The padding applied the [items], with correct handling when scrollable
   final EdgeInsetsGeometry? padding;
 
+  /// Optional builder used to wrap the scrollable menu content surface.
+  ///
+  /// When null, [FlyoutContent] is used by default.
+  final MenuFlyoutContentBuilder? contentBuilder;
+
+  static const EdgeInsetsGeometry defaultPadding =
+      EdgeInsetsDirectional.symmetric(vertical: 8.0);
+
   static const EdgeInsetsGeometry itemsPadding = EdgeInsets.symmetric(
     horizontal: 8.0,
   );
@@ -67,7 +81,46 @@ class MenuFlyout extends StatefulWidget {
 }
 
 class _MenuFlyoutState extends State<MenuFlyout> {
+  static const Duration _safeTriangleGraceDuration =
+      Duration(milliseconds: 250);
+  static const Duration _exitGraceDuration = Duration(milliseconds: 200);
+
   var keys = <GlobalKey>[];
+  bool _isHovered = false;
+  final Map<GlobalKey<_MenuFlyoutSubItemState>, Offset> _safeTriangleAnchors =
+      {};
+  final Map<GlobalKey<_MenuFlyoutSubItemState>, Timer> _closeTimers = {};
+
+  bool get isHovered => _isHovered;
+
+  bool get isSubtreeHovered {
+    if (_isHovered) return true;
+    for (final subItem
+        in keys.whereType<GlobalKey<_MenuFlyoutSubItemState>>()) {
+      final state = subItem.currentState;
+      if (state != null && state.isSubtreeHovered) return true;
+    }
+    return false;
+  }
+
+  void _cancelAllCloseTimers() {
+    for (final timer in _closeTimers.values) {
+      timer.cancel();
+    }
+    _closeTimers.clear();
+  }
+
+  bool _needsKeyRegeneration(List<MenuFlyoutItemBase> items) {
+    final hasSubItems = items.any((item) => item is MenuFlyoutSubItem);
+    if (!hasSubItems) return keys.isNotEmpty;
+    if (keys.length != items.length) return true;
+    for (var i = 0; i < items.length; i++) {
+      final isSub = items[i] is MenuFlyoutSubItem;
+      final hasSubKey = keys[i] is GlobalKey<_MenuFlyoutSubItemState>;
+      if (isSub != hasSubKey) return true;
+    }
+    return false;
+  }
 
   void generateKeys() {
     if (widget.items.whereType<MenuFlyoutSubItem>().isNotEmpty) {
@@ -78,13 +131,63 @@ class _MenuFlyoutState extends State<MenuFlyout> {
 
         return GlobalKey(debugLabel: 'MenuFlyout key#$item');
       }).toList();
+    } else {
+      keys = <GlobalKey>[];
     }
+  }
+
+  static double _sign(Offset p1, Offset p2, Offset p3) {
+    return (p1.dx - p3.dx) * (p2.dy - p3.dy) -
+        (p2.dx - p3.dx) * (p1.dy - p3.dy);
+  }
+
+  static bool _pointInTriangle(Offset p, Offset a, Offset b, Offset c) {
+    final d1 = _sign(p, a, b);
+    final d2 = _sign(p, b, c);
+    final d3 = _sign(p, c, a);
+    final hasNeg = (d1 < 0) || (d2 < 0) || (d3 < 0);
+    final hasPos = (d1 > 0) || (d2 > 0) || (d3 > 0);
+    return !(hasNeg && hasPos);
+  }
+
+  void _scheduleClose(
+    GlobalKey<_MenuFlyoutSubItemState> subItem,
+    _MenuFlyoutSubItemState state,
+    MenuInfoProviderState menuInfo,
+    Duration delay,
+  ) {
+    _closeTimers.remove(subItem)?.cancel();
+    _closeTimers[subItem] = Timer(delay, () {
+      _closeTimers.remove(subItem);
+      if (!mounted || !state.mounted) return;
+      if (!state.isShowing(menuInfo)) return;
+      if (state.isSubtreeHovered) return;
+      state.close(menuInfo);
+    });
   }
 
   @override
   void initState() {
     super.initState();
     generateKeys();
+  }
+
+  @override
+  void didUpdateWidget(MenuFlyout oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.items != widget.items &&
+        _needsKeyRegeneration(widget.items)) {
+      _cancelAllCloseTimers();
+      _safeTriangleAnchors.clear();
+      generateKeys();
+    }
+  }
+
+  @override
+  void dispose() {
+    _cancelAllCloseTimers();
+    _safeTriangleAnchors.clear();
+    super.dispose();
   }
 
   @override
@@ -95,43 +198,64 @@ class _MenuFlyoutState extends State<MenuFlyout> {
 
     final menuInfo = MenuInfoProvider.of(context);
     final parent = Flyout.maybeOf(context);
+    final isSubmenu = parent?.widget.menuKey != null;
 
-    Widget content = FlyoutContent(
-      color: widget.color,
-      constraints: widget.constraints,
-      elevation: widget.elevation,
-      shadowColor: widget.shadowColor,
-      shape: widget.shape,
-      padding: EdgeInsets.zero,
-      useAcrylic: DisableAcrylic.of(context) != null,
-      child: ScrollConfiguration(
-        behavior: const _MenuScrollBehavior(),
-        child: SingleChildScrollView(
-          padding: widget.padding,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: List.generate(widget.items.length, (index) {
-              final item = widget.items[index];
-              if (item is MenuFlyoutItem) item._useIconPlaceholder = hasLeading;
-              if (item is MenuFlyoutSubItem && keys.isNotEmpty) {
-                item
-                  .._key = keys[index] as GlobalKey<_MenuFlyoutSubItemState>?
-                  ..disableAcyrlic = DisableAcrylic.of(context) != null;
-              }
-              return KeyedSubtree(
-                key: item.key,
-                child: item.build(context),
-              );
-            }),
-          ),
+    final scrollContent = ScrollConfiguration(
+      behavior: const _MenuScrollBehavior(),
+      child: SingleChildScrollView(
+        padding: widget.padding ?? MenuFlyout.defaultPadding,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var index = 0; index < widget.items.length; index++) ...[
+              if (index > 0) const SizedBox(height: 4.0),
+              () {
+                final item = widget.items[index];
+                if (item is MenuFlyoutItem) {
+                  item._useIconPlaceholder = hasLeading;
+                }
+                if (item is MenuFlyoutSubItem && keys.isNotEmpty) {
+                  item
+                    .._key = keys[index] as GlobalKey<_MenuFlyoutSubItemState>?
+                    ..disableAcyrlic = DisableAcrylic.of(context) != null;
+                }
+                return KeyedSubtree(
+                  key: item.key,
+                  child: item.build(context),
+                );
+              }(),
+            ],
+          ],
         ),
       ),
     );
 
-    if (keys.isNotEmpty) {
+    Widget content = widget.contentBuilder != null
+        ? widget.contentBuilder!(context, scrollContent)
+        : FlyoutContent(
+            color: widget.color,
+            constraints: widget.constraints,
+            elevation: widget.elevation,
+            shadowColor: widget.shadowColor,
+            shape: widget.shape,
+            padding: EdgeInsets.zero,
+            useAcrylic: DisableAcrylic.of(context) != null,
+            child: scrollContent,
+          );
+
+    if (keys.isNotEmpty || isSubmenu) {
       content = MouseRegion(
+        onEnter: (_) {
+          _isHovered = true;
+        },
         onHover: (event) {
+          _isHovered = true;
+          final rootObject = parent?.widget.root?.context.findRenderObject();
+          final rootBox = rootObject is RenderBox ? rootObject : null;
+          final pointer =
+              rootBox?.globalToLocal(event.position) ?? event.position;
+
           for (final subItem
               in keys.whereType<GlobalKey<_MenuFlyoutSubItemState>>()) {
             final state = subItem.currentState;
@@ -142,17 +266,66 @@ class _MenuFlyoutState extends State<MenuFlyout> {
                 subItem.currentContext!.findRenderObject() as RenderBox;
             final itemRect = itemBox.localToGlobal(
                   Offset.zero,
-                  ancestor: parent?.widget.root?.context.findRenderObject(),
+                  ancestor: rootBox,
                 ) &
                 itemBox.size;
 
-            final rootBox =
-                parent?.widget.root?.context.findRenderObject() as RenderBox?;
-            final pointer =
-                rootBox?.globalToLocal(event.position) ?? event.position;
-            if (!itemRect.contains(pointer)) {
-              state.close(menuInfo);
+            if (itemRect.contains(pointer)) {
+              _safeTriangleAnchors[subItem] = pointer;
+              _closeTimers.remove(subItem)?.cancel();
+              continue;
             }
+
+            final submenuBox = state.menuKey.currentContext?.findRenderObject();
+            final submenuRect = submenuBox is RenderBox && submenuBox.hasSize
+                ? submenuBox.localToGlobal(
+                      Offset.zero,
+                      ancestor: rootBox,
+                    ) &
+                    submenuBox.size
+                : null;
+
+            if (submenuRect != null && submenuRect.contains(pointer)) {
+              _closeTimers.remove(subItem)?.cancel();
+              continue;
+            }
+
+            if (submenuRect != null) {
+              final anchor = _safeTriangleAnchors[subItem] ?? itemRect.center;
+              const double pad = 6.0;
+              final isRight = submenuRect.center.dx >= itemRect.center.dx;
+              final cornerTop = isRight
+                  ? Offset(submenuRect.left, submenuRect.top - pad)
+                  : Offset(submenuRect.right, submenuRect.top - pad);
+              final cornerBottom = isRight
+                  ? Offset(submenuRect.left, submenuRect.bottom + pad)
+                  : Offset(submenuRect.right, submenuRect.bottom + pad);
+              final movingAway = isRight
+                  ? (pointer.dx < anchor.dx - 2.0)
+                  : (pointer.dx > anchor.dx + 2.0);
+              if (!movingAway &&
+                  _pointInTriangle(pointer, anchor, cornerTop, cornerBottom)) {
+                _scheduleClose(
+                  subItem,
+                  state,
+                  menuInfo,
+                  _safeTriangleGraceDuration,
+                );
+                continue;
+              }
+            }
+
+            _closeTimers.remove(subItem)?.cancel();
+            state.close(menuInfo);
+          }
+        },
+        onExit: (_) {
+          _isHovered = false;
+          for (final subItem
+              in keys.whereType<GlobalKey<_MenuFlyoutSubItemState>>()) {
+            final state = subItem.currentState;
+            if (state == null || !state.isShowing(menuInfo)) continue;
+            _scheduleClose(subItem, state, menuInfo, _exitGraceDuration);
           }
         },
         child: content,
@@ -280,6 +453,7 @@ class MenuFlyoutItem extends MenuFlyoutItemBase {
       width: size.isEmpty ? null : size.width,
       padding: MenuFlyout.itemsPadding,
       child: FlyoutListTile(
+        margin: EdgeInsets.zero,
         selected: selected,
         showSelectedIndicator: false,
         icon: leading ??
@@ -321,11 +495,8 @@ class MenuFlyoutSeparator extends MenuFlyoutItemBase {
 
     return SizedBox(
       width: size.width,
-      child: const Padding(
-        padding: EdgeInsetsDirectional.only(bottom: 5.0),
-        child: Divider(
-          style: DividerThemeData(horizontalMargin: EdgeInsets.zero),
-        ),
+      child: const Divider(
+        style: DividerThemeData(horizontalMargin: EdgeInsets.zero),
       ),
     );
   }
@@ -421,9 +592,14 @@ class _MenuFlyoutSubItemState extends State<_MenuFlyoutSubItem>
   final menuKey = GlobalKey<_MenuFlyoutState>();
 
   Timer? showTimer;
+  bool _isClosing = false;
+
+  bool get isSubtreeHovered => menuKey.currentState?.isSubtreeHovered ?? false;
 
   @override
   void dispose() {
+    showTimer?.cancel();
+    showTimer = null;
     transitionController.dispose();
     super.dispose();
   }
@@ -458,8 +634,9 @@ class _MenuFlyoutSubItemState extends State<_MenuFlyoutSubItem>
     if (widget.item.showBehavior == SubItemShowBehavior.hover) {
       return MouseRegion(
         onEnter: (event) {
+          showTimer?.cancel();
           showTimer = Timer(widget.item.showHoverDelay, () {
-            show(menuInfo);
+            if (mounted) show(menuInfo);
           });
         },
         onExit: (event) {
@@ -512,9 +689,10 @@ class _MenuFlyoutSubItemState extends State<_MenuFlyoutSubItem>
                 color: menuFlyout?.color,
                 constraints: menuFlyout?.constraints,
                 elevation: menuFlyout?.elevation ?? 8.0,
-                padding: menuFlyout?.padding,
+                padding: menuFlyout?.padding ?? MenuFlyout.defaultPadding,
                 shadowColor: menuFlyout?.shadowColor ?? Colors.black,
                 shape: menuFlyout?.shape,
+                contentBuilder: menuFlyout?.contentBuilder,
                 items: widget.items(context),
               ),
             );
@@ -530,23 +708,34 @@ class _MenuFlyoutSubItemState extends State<_MenuFlyoutSubItem>
       menuKey,
     );
 
+    _isClosing = false;
     transitionController.forward();
     setState(() {});
   }
 
   /// Closes this menu and its children
   Future<void> close(MenuInfoProviderState menuInfo) async {
-    await Future.wait([
-      if (menuKey.currentState != null)
-        ...menuKey.currentState!.keys
-            .whereType<GlobalKey<_MenuFlyoutSubItemState>>()
-            .map((child) => child.currentState!.close(menuInfo)),
-      transitionController.reverse(),
-    ]);
+    if (_isClosing) return;
+    _isClosing = true;
+    showTimer?.cancel();
+    showTimer = null;
+    try {
+      final childClosures = menuKey.currentState?.keys
+              .whereType<GlobalKey<_MenuFlyoutSubItemState>>()
+              .map((child) => child.currentState?.close(menuInfo))
+              .whereType<Future<void>>() ??
+          const <Future<void>>[];
+      await Future.wait([
+        ...childClosures,
+        if (mounted) transitionController.reverse(),
+      ]);
 
-    menuInfo.remove(menuKey);
+      menuInfo.remove(menuKey);
 
-    if (mounted) setState(() {});
+      if (mounted) setState(() {});
+    } finally {
+      _isClosing = false;
+    }
   }
 }
 
